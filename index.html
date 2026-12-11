@@ -1,63 +1,161 @@
- VocC*: ' + input.value);
-      input.value = '';
-    }
-  }
-</script>
-</body>
-</html><html lang="pt-BR">
+<!DOCTYPE html>
+<html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat P2P</title>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <style>
-  body { font-family: sans-serif; max-width: 500px; margin: 20px auto; padding: 0 10px; }
-  #log { border: 1px solid #ccc; height: 250px; overflow-y: auto; padding: 8px; margin: 10px 0; }
-  input, button { padding: 8px; font-size: 16px; }
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; max-width: 500px; margin: 20px auto; padding: 0 12px; background: #f5f5f5; }
+  h2 { margin-bottom: 5px; }
+  #status { font-size: 14px; color: #666; margin-bottom: 10px; }
+  .linha { display: flex; gap: 6px; margin: 8px 0; }
+  .linha input { flex: 1; }
+  input, button { padding: 10px; font-size: 16px; border-radius: 6px; border: 1px solid #ccc; }
+  button { background: #2563eb; color: #fff; border: none; cursor: pointer; }
+  button:disabled { background: #999; }
+  #meuId { font-family: monospace; background: #fff; padding: 4px 8px; border-radius: 4px; word-break: break-all; }
+  #log { background: #fff; border: 1px solid #ccc; border-radius: 6px; height: 300px; overflow-y: auto; padding: 8px; margin: 10px 0; }
+  #log div { margin: 4px 0; }
+  .erro { color: #c00; }
+  .sistema { color: #666; font-style: italic; }
 </style>
 </head>
 <body>
   <h2>Chat P2P</h2>
-  <p>Seu ID: <b id="meuId">gerando...</b></p>
+  <div id="status">Carregando biblioteca...</div>
 
-  <input id="outroId" placeholder="ID do outro usuC!rio">
-  <button onclick="conectar()">Conectar</button>
+  <p>Seu ID: <span id="meuId">gerando...</span>
+     <button id="btnCopiar" style="padding:4px 8px;font-size:13px">Copiar</button></p>
+
+  <div class="linha">
+    <input id="outroId" placeholder="Cole o ID do outro usuário">
+    <button id="btnConectar" disabled>Conectar</button>
+  </div>
 
   <div id="log"></div>
 
-  <input id="msg" placeholder="Mensagem">
-  <button onclick="enviar()">Enviar</button>
+  <div class="linha">
+    <input id="msg" placeholder="Digite uma mensagem">
+    <button id="btnEnviar" disabled>Enviar</button>
+  </div>
 
 <script>
-  let conn = null;
-  const log = t => {
-    const d = document.getElementById('log');
-    d.innerHTML += `<div>${t}</div>`;
-    d.scrollTop = d.scrollHeight;
-  };
+  const $ = id => document.getElementById(id);
+  let peer = null, conn = null;
 
-  // Cria o peer (usa o servidor gratuito do PeerJS + STUN do Google)
-  const peer = new Peer({
-    config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
-  });
-
-  peer.on('open', id => document.getElementById('meuId').textContent = id);
-
-  // Quando alguC)m se conecta a vocC*
-  peer.on('connection', c => { conn = c; configurar(); });
-
-  function conectar() {
-    const id = document.getElementById('outroId').value.trim();
-    conn = peer.connect(id);
-    configurar();
+  function log(texto, classe = '') {
+    const div = document.createElement('div');
+    div.textContent = texto;           // evita injeção de HTML
+    if (classe) div.className = classe;
+    $('log').appendChild(div);
+    $('log').scrollTop = $('log').scrollHeight;
   }
 
-  function configurar() {
-    conn.on('open', () => log('b    conn.on('close', () => log('body Desconectado'));
+  function status(t) { $('status').textContent = t; }
+
+  // Tenta carregar o PeerJS de mais de um CDN
+  const cdns = [
+    'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
+    'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'
+  ];
+
+  function carregarPeerJS(i = 0) {
+    if (i >= cdns.length) {
+      status('❌ Não foi possível carregar o PeerJS. Verifique a internet ou abra no Chrome/Safari.');
+      $('meuId').textContent = 'erro';
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = cdns[i];
+    s.onload = iniciar;
+    s.onerror = () => carregarPeerJS(i + 1);
+    document.head.appendChild(s);
+  }
+
+  function iniciar() {
+    status('Conectando ao servidor...');
+
+    peer = new Peer({
+      debug: 1,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' }
+        ]
+      }
+    });
+
+    // Se em 15s não gerar ID, avisa
+    const timeout = setTimeout(() => {
+      if (!peer.id) status('⚠️ Servidor demorando. Tente outra rede (Wi-Fi/4G) ou recarregue.');
+    }, 15000);
+
+    peer.on('open', id => {
+      clearTimeout(timeout);
+      $('meuId').textContent = id;
+      $('btnConectar').disabled = false;
+      status('✅ Pronto. Compartilhe seu ID ou conecte em outro.');
+    });
+
+    peer.on('connection', c => {
+      conn = c;
+      configurarConexao();
+    });
+
+    peer.on('disconnected', () => {
+      status('Reconectando ao servidor...');
+      peer.reconnect();
+    });
+
+    peer.on('error', err => {
+      log('⚠️ Erro: ' + err.type + ' — ' + err.message, 'erro');
+      if (err.type === 'peer-unavailable') status('ID não encontrado. Confira se está certo.');
+      else status('Erro: ' + err.type);
+    });
+  }
+
+  function conectar() {
+    const id = $('outroId').value.trim();
+    if (!id) return;
+    if (id === peer.id) { log('Você não pode se conectar a si mesmo.', 'erro'); return; }
+    log('Conectando a ' + id + '...', 'sistema');
+    conn = peer.connect(id, { reliable: true });
+    configurarConexao();
+  }
+
+  function configurarConexao() {
+    conn.on('open', () => {
+      log('✅ Conectado a ' + conn.peer, 'sistema');
+      status('Conversando com ' + conn.peer);
+      $('btnEnviar').disabled = false;
+    });
+    conn.on('data', d => log('👤 Outro: ' + d));
+    conn.on('close', () => {
+      log('❌ Conexão encerrada', 'sistema');
+      $('btnEnviar').disabled = true;
+      status('Desconectado.');
+    });
+    conn.on('error', err => log('⚠️ ' + err, 'erro'));
   }
 
   function enviar() {
-    const input = document.getElementById('msg');
-    if (conn && conn.open && input.value) {
-      conn.send(input.value);
-      log('p
+    const texto = $('msg').value.trim();
+    if (!texto || !conn || !conn.open) return;
+    conn.send(texto);
+    log('🙋 Você: ' + texto);
+    $('msg').value = '';
+  }
+
+  // Eventos dos botões
+  $('btnConectar').onclick = conectar;
+  $('btnEnviar').onclick = enviar;
+  $('msg').addEventListener('keydown', e => { if (e.key === 'Enter') enviar(); });
+  $('btnCopiar').onclick = () => {
+    if (peer && peer.id) navigator.clipboard?.writeText(peer.id).then(() => status('ID copiado!'));
+  };
+
+  carregarPeerJS();
+</script>
+</body>
+</html>
